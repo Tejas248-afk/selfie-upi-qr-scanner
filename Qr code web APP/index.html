@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Selfie & Gallery UPI Scanner</title>
+    <!-- Load the HTML5 QR Code library -->
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            margin: 0;
+            padding: 20px;
+            background-color: #f5f5f7;
+            color: #333;
+        }
+        h2 { margin-bottom: 5px; }
+        .tab-container {
+            width: 100%;
+            max-width: 400px;
+            background: white;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+            padding: 15px;
+            box-sizing: border-box;
+        }
+        #reader {
+            width: 100%;
+            border-radius: 8px;
+            overflow: hidden;
+            background: #fafafa;
+        }
+        .file-upload-section {
+            margin-top: 15px;
+            padding: 15px;
+            border: 2px dashed #ccc;
+            border-radius: 8px;
+            text-align: center;
+            background: #fafafa;
+        }
+        #qr-file-input {
+            display: none;
+        }
+        .upload-btn {
+            display: inline-block;
+            background-color: #007aff;
+            color: white;
+            padding: 10px 20px;
+            border-radius: 6px;
+            font-weight: 500;
+            cursor: pointer;
+            margin-top: 5px;
+        }
+        #result-container {
+            margin-top: 20px;
+            padding: 15px;
+            width: 100%;
+            max-width: 400px;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+            display: none;
+            box-sizing: border-box;
+        }
+        .upi-box {
+            background: #eef9ff;
+            border: 1px solid #bce5ff;
+            padding: 12px;
+            border-radius: 6px;
+            font-size: 1.1rem;
+            font-weight: bold;
+            color: #0056b3;
+            margin: 10px 0;
+            text-align: center;
+            word-break: break-all;
+        }
+        .action-btn {
+            display: block;
+            width: 100%;
+            margin-top: 10px;
+            padding: 12px;
+            color: white;
+            text-decoration: none;
+            border-radius: 6px;
+            font-weight: bold;
+            text-align: center;
+            border: none;
+            font-size: 1rem;
+            cursor: pointer;
+        }
+        .btn-copy { background-color: #6f42c1; }
+        .btn-pay { background-color: #28a745; }
+    </style>
+</head>
+<body>
+
+    <h2>Selfie & Gallery QR Scanner</h2>
+    <p style="color: #666; margin-top: 0; text-align: center;">Scan with front camera or upload a saved photo</p>
+    
+    <div class="tab-container">
+        <!-- Live Selfie Camera Section -->
+        <div id="reader"></div>
+        
+        <!-- Gallery Upload Section -->
+        <div class="file-upload-section">
+            <p style="margin: 0 0 10px 0; font-weight: 500;">Or use an image from your gallery:</p>
+            <label for="qr-file-input" class="upload-btn">Choose Image / Screenshot</label>
+            <input type="file" id="qr-file-input" accept="image/*">
+        </div>
+    </div>
+
+    <!-- Result Display Panel -->
+    <div id="result-container">
+        <h3 style="margin-top: 0;">Scan Results</h3>
+        
+        <div id="upi-display-section" style="display: none;">
+            <p style="margin: 0; color: #555;">Extracted UPI ID:</p>
+            <div id="clean-upi-id" class="upi-box">Loading...</div>
+        </div>
+
+        <p style="margin: 10px 0 5px 0; color: #777; font-size: 0.85rem;">Raw Code Text:</p>
+        <div id="raw-text" style="font-size: 0.85rem; background: #eee; padding: 8px; border-radius: 4px; word-break: break-all;"></div>
+        
+        <div id="buttons-area"></div>
+    </div>
+
+    <script>
+        // Initialize Live Camera Scanner
+        const html5QrcodeScanner = new Html5QrcodeScanner(
+            "reader", 
+            { 
+                fps: 10, 
+                qrbox: { width: 250, height: 250 },
+                supportedScanType: [Html5QrcodeScanType.SCAN_TYPE_CAMERA],
+                rememberLastUsedCamera: false,
+                videoConstraints: { facingMode: "user" } // Forces Selfie Camera
+            }
+        );
+        html5QrcodeScanner.render(processScannedText, (err) => {});
+
+        // Initialize Gallery File Scanner
+        const html5QrCodeFileSelector = new Html5QrCode("reader");
+        const fileInput = document.getElementById('qr-file-input');
+        
+        fileInput.addEventListener('change', e => {
+            if (e.target.files.length === 0) return;
+            const imageFile = e.target.files[0];
+            
+            // Scan the uploaded file
+            html5QrCodeFileSelector.scanFile(imageFile, true)
+                .then(decodedText => {
+                    // Turn off live camera if it's running
+                    try { html5QrcodeScanner.clear(); } catch(e) {}
+                    processScannedText(decodedText);
+                })
+                .catch(err => {
+                    alert("Could not find a valid QR code in this image. Try another clear picture.");
+                });
+        });
+
+        // Main parsing engine to grab the clean UPI string
+        function extractUPI(text) {
+            if (!text.startsWith('upi://')) return null;
+            try {
+                const urlObj = new URL(text);
+                // Look specifically for the 'pa' parameter (Payment Address / UPI ID)
+                return urlObj.searchParams.get('pa');
+            } catch (e) {
+                // Fallback regex pattern in case standard URL parsing fails
+                const match = text.match(/pa=([^&]+)/);
+                return match ? match[1] : null;
+            }
+        }
+
+        function processScannedText(decodedText) {
+            document.getElementById('result-container').style.display = 'block';
+            document.getElementById('raw-text').innerText = decodedText;
+            
+            const upiId = extractUPI(decodedText);
+            const upiDisplay = document.getElementById('upi-display-section');
+            const buttonsArea = document.getElementById('buttons-area');
+            
+            if (upiId) {
+                upiDisplay.style.display = 'block';
+                document.getElementById('clean-upi-id').innerText = decodeURIComponent(upiId);
+                
+                buttonsArea.innerHTML = `
+                    <button class="action-btn btn-copy" onclick="copyText('${decodeURIComponent(upiId)}')">Copy UPI ID for FamPay</button>
+                    <a class="action-btn btn-pay" href="${decodedText}">Launch Payment App Protocol</a>
+                `;
+            } else {
+                upiDisplay.style.display = 'none';
+                buttonsArea.innerHTML = `
+                    <button class="action-btn btn-copy" style="background:#666;" onclick="copyText('${decodedText}')">Copy Raw Text</button>
+                `;
+            }
+        }
+
+        function copyText(text) {
+            navigator.clipboard.writeText(text).then(() => {
+                alert("Copied to clipboard! Go ahead and paste it into FamPay.");
+            }).catch(() => {
+                alert("Failed to copy automatically. Please copy it manually.");
+            });
+        }
+    </script>
+</body>
+</html>
